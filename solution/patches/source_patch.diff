@@ -1,0 +1,104 @@
+diff --git a/backend/store.js b/backend/store.js
+index 605961b..cf56fc7 100644
+--- a/backend/store.js
++++ b/backend/store.js
+@@ -90,7 +90,9 @@ function deleteCard(id) {
+   if (!card) {
+     return false;
+   }
++  const column = card.column;
+   cards = cards.filter((c) => c.id !== id);
++  renumber(cardsInColumn(column));
+   return true;
+ }
+ 
+@@ -124,7 +126,7 @@ function moveCard(id, targetColumn, targetPosition) {
+ 
+   if (movingColumns && WIP_LIMITS[targetColumn] !== undefined) {
+     const currentCount = cardsInColumn(targetColumn).length;
+-    if (currentCount > WIP_LIMITS[targetColumn]) {
++    if (currentCount >= WIP_LIMITS[targetColumn]) {
+       const err = new Error(`${targetColumn} is already at its work-in-progress limit`);
+       err.code = WIP_LIMIT_ERROR;
+       throw err;
+@@ -138,8 +140,11 @@ function moveCard(id, targetColumn, targetPosition) {
+   card.column = targetColumn;
+   if (targetColumn === 'done' && sourceColumn !== 'done') {
+     card.completed_at = new Date().toISOString();
++  } else if (sourceColumn === 'done' && targetColumn !== 'done') {
++    card.completed_at = null;
+   }
+ 
++  renumber(destinationCards);
+   if (movingColumns) {
+     renumber(cardsInColumn(sourceColumn));
+   }
+diff --git a/frontend/src/App.js b/frontend/src/App.js
+index 067eb12..73fbca7 100644
+--- a/frontend/src/App.js
++++ b/frontend/src/App.js
+@@ -1,4 +1,4 @@
+-import React, { useCallback, useEffect, useState } from 'react';
++import React, { useCallback, useEffect, useRef, useState } from 'react';
+ import * as api from './api';
+ import './App.css';
+ 
+@@ -51,6 +51,14 @@ export default function App() {
+   const [title, setTitle] = useState('');
+   const [assigneeId, setAssigneeId] = useState('');
+ 
++  // A plain boolean state update alone isn't enough to stop a second click
++  // that lands before React has re-rendered the disabled button, since both
++  // click handlers can start running before either state update flushes.
++  // The ref is checked synchronously, before any await, so it blocks a
++  // second submission regardless of render timing.
++  const isSubmittingCardRef = useRef(false);
++  const [isSubmittingCard, setIsSubmittingCard] = useState(false);
++
+   const fetchPeople = useCallback(async () => {
+     setPeople(await api.getPeople());
+   }, []);
+@@ -78,11 +86,14 @@ export default function App() {
+ 
+   async function handleAddCard(e) {
+     e.preventDefault();
++    if (isSubmittingCardRef.current) return;
+     setError('');
+     if (!title.trim() || !assigneeId) {
+       setError('Fill in a title and pick an assignee.');
+       return;
+     }
++    isSubmittingCardRef.current = true;
++    setIsSubmittingCard(true);
+     try {
+       await api.createCard({ title: title.trim(), assignee_id: Number(assigneeId) });
+       setTitle('');
+@@ -92,6 +103,9 @@ export default function App() {
+       await fetchBoard();
+     } catch (err) {
+       setError(err.message);
++    } finally {
++      isSubmittingCardRef.current = false;
++      setIsSubmittingCard(false);
+     }
+   }
+ 
+@@ -102,6 +116,7 @@ export default function App() {
+       const target = board.find((c) => c.column === column);
+       const position = target ? target.count : 0;
+       await api.moveCard(id, { column, position });
++      await fetchBoard();
+     } catch (err) {
+       setError(err.message);
+     }
+@@ -170,7 +185,9 @@ export default function App() {
+                 </option>
+               ))}
+             </select>
+-            <button type="submit">Add card</button>
++            <button type="submit" disabled={isSubmittingCard}>
++              Add card
++            </button>
+           </form>
+         </section>
+       </div>
